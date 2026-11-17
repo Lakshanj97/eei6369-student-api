@@ -1,0 +1,42 @@
+# Main application configuration.
+# Database credentials come ONLY from environment variables (no secrets in code).
+server:
+  port: 8080
+
+spring:
+  application:
+    name: student-api
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: update      # create/alter the students table automatically
+    open-in-view: false     # close DB sessions after each request
+
+# Actuator: expose a minimal public health check, {"status":"UP","components":{"db":{"status":"UP"}}}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info        # only these endpoints are reachable over HTTP
+  endpoint:
+    health:
+      show-components: always       # list component names, so "db" is visible
+      show-details: never           # hide details (DB product, version, validation query)
+      probes:
+        enabled: false              # Boot 4 turns this ON by default; it adds the liveness/readiness groups
+  health:
+    db:
+      enabled: true                 # keep the database check: it proves the app can reach the DB
+    livenessstate:
+      enabled: false                # Kubernetes liveness probe, not needed on EC2
+    readinessstate:
+      enabled: false                # Kubernetes readiness probe, not needed on EC2
+    ssl:
+      enabled: false                # checks SSL certificate expiry; the app has no SSL bundles
+    diskspace:
+      enabled: false                # disk details are not useful to the public
+    ping:
+      enabled: false                # "ping" is always UP, so it adds no information

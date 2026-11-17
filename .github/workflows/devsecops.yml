@@ -1,0 +1,172 @@
+# DevSecOps pipeline for the Student API.
+# Flow: Build & Test -> SAST (SonarCloud) -> Docker build -> Image scan (Trivy) -> Push to Amazon ECR.
+# Each job uses "needs:", so if any security gate fails, later jobs never run
+# and the image never reaches ECR.
+name: DevSecOps Pipeline
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # allows a manual run from the Actions tab
+
+# Least privilege for the GITHUB_TOKEN:
+# - contents: read -> only read the repository code
+# - id-token: write -> lets the job request an OIDC token to log in to AWS (no stored access keys)
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ap-southeast-2
+  ECR_REPOSITORY: student-api
+  IMAGE_TAG: ${{ github.sha }} # every image is tagged with the exact commit it was built from
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Build & Unit Test: compile, run tests against in-memory H2, produce JaCoCo coverage.
+  # ---------------------------------------------------------------------------
+  build-test:
+    name: "1. Build & Unit Test"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17 (Temurin) with Maven cache
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build, run unit tests and generate coverage
+        run: |
+          chmod +x mvnw
+          ./mvnw -B clean verify
+
+      - name: Upload unit test reports
+        if: always() # upload even when tests fail, so failures can be inspected
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jacoco-report
+          path: target/site/jacoco/
+
+  # ---------------------------------------------------------------------------
+  # 2. SAST - SonarCloud
+  # SECURITY GATE 1: static analysis of the source code (bugs, vulnerabilities,
+  # security hotspots, code smells, coverage). -Dsonar.qualitygate.wait=true makes
+  # the scanner wait for the Quality Gate result and FAIL this job if the gate fails.
+  # ---------------------------------------------------------------------------
+  sast-sonarcloud:
+    name: "2. SAST - SonarCloud"
+    needs: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code (full history for SonarCloud)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full git history improves new-code detection and blame info
+
+      - name: Set up JDK 17 (Temurin) with Maven cache
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Cache SonarCloud packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      - name: Run SonarCloud analysis and enforce Quality Gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }} # token stored as a GitHub secret, never in code
+        run: |
+          chmod +x mvnw
+          ./mvnw -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.qualitygate.wait=true
+
+  # ---------------------------------------------------------------------------
+  # 3-5. Package, Scan & Publish
+  # ---------------------------------------------------------------------------
+  package-scan-publish:
+    name: "3-5. Package, Scan & Publish"
+    needs: sast-sonarcloud # only runs if SAST passed
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v7
+
+      # Step 3: build the container image locally on the runner (not pushed yet).
+      - name: "3. Build Docker image (tag = commit SHA)"
+        run: docker build -t "$ECR_REPOSITORY:$IMAGE_TAG" .
+
+      # Step 4a: produce a human-readable report file for the assessment report.
+      # exit-code 0 = this step never fails; the real gate is the next step.
+      - name: "4a. Trivy - generate vulnerability report file"
+        # Pinned to the full commit SHA of v0.36.0 (tags can be moved; a SHA cannot).
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+          format: table
+          output: trivy-report.txt
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          vuln-type: os,library
+          exit-code: "0"
+
+      # Step 4b: SECURITY GATE 2: container image scan.
+      # Trivy scans OS packages (Alpine) and Java libraries inside the jar.
+      # exit-code 1 = the job FAILS if any CRITICAL vulnerability that has a fix exists,
+      # so the push steps below never run.
+      - name: "4b. Trivy - security gate (fail on CRITICAL)"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true # only fail on vulnerabilities that can actually be fixed
+          vuln-type: os,library
+          exit-code: "1"
+          skip-setup-trivy: true # Trivy was already installed by step 4a
+
+      - name: Upload Trivy report
+        if: always() # keep the report even when the gate fails (evidence for the report)
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-report
+          path: trivy-report.txt
+
+      # Step 5a: SECURITY: authenticate to AWS with OIDC.
+      # GitHub issues a short-lived token; AWS lets it assume the IAM role only for
+      # this repo's main branch. No long-lived AWS access keys are stored anywhere.
+      - name: "5a. Configure AWS credentials (OIDC)"
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Step 5b: get a temporary Docker login for the private ECR registry.
+      - name: "5b. Log in to Amazon ECR"
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Step 5c: push only happens here, after both security gates passed.
+      - name: "5c. Tag and push image to Amazon ECR"
+        env:
+          REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+        run: |
+          IMAGE_URI="$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker tag "$ECR_REPOSITORY:$IMAGE_TAG" "$IMAGE_URI"
+          docker push "$IMAGE_URI"
+          echo "### Image pushed to Amazon ECR" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$IMAGE_URI\`" >> "$GITHUB_STEP_SUMMARY"

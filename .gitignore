@@ -1,0 +1,43 @@
+### Build output ###
+target/
+!**/src/main/**/target/
+!**/src/test/**/target/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+.mvn/wrapper/maven-wrapper.jar
+
+### Initializr boilerplate ###
+HELP.md
+
+### Secrets (never commit) ###
+.env
+*.env
+!.env.example
+*.pem
+*.key
+
+### IDEs ###
+.idea/
+*.iws
+*.iml
+*.ipr
+.vscode/
+.eclipse/
+.fleet/
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+### OS files ###
+.DS_Store
+Thumbs.db

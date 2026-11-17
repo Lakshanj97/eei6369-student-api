@@ -1,0 +1,5 @@
+# The pipeline and EC2 run on Linux: shell scripts and the Maven wrapper must keep LF line endings.
+*.sh text eol=lf
+mvnw text eol=lf
+# Windows batch files keep CRLF.
+*.cmd text eol=crlf

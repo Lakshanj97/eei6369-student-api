@@ -1,0 +1,13 @@
+# Keep the build context small and free of secrets.
+target/
+.git/
+.github/
+.idea/
+.vscode/
+.eclipse/
+.fleet/
+*.iml
+.env
+*.env
+*.pem
+HELP.md

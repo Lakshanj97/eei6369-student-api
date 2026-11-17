@@ -1,0 +1,41 @@
+# Test configuration: in-memory H2 database, so tests need no real Postgres.
+# NOTE: this file REPLACES src/main/resources/application.yaml during tests
+# (same file name on the classpath), so the non-database settings are repeated here.
+spring:
+  application:
+    name: student-api
+  datasource:
+    url: jdbc:h2:mem:testdb;MODE=PostgreSQL
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop   # fresh schema for each test run
+    open-in-view: false
+
+# Same management block as src/main/resources/application.yaml (keep the two in sync),
+# so HealthEndpointTest checks the same health output that production returns.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-components: always
+      show-details: never
+      probes:
+        enabled: false
+  health:
+    db:
+      enabled: true
+    livenessstate:
+      enabled: false
+    readinessstate:
+      enabled: false
+    ssl:
+      enabled: false
+    diskspace:
+      enabled: false
+    ping:
+      enabled: false
