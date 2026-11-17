@@ -24,3 +24,11 @@ Individual university assessment. Deadline: 20 Nov 2026. It is followed by a liv
 - Security groups:
   - `EEI6369-LAB-EC2-SG` (`sg-0d5c480fd040989ec`) allows inbound TCP 22 from the administrator's IP only and TCP 8080 from 0.0.0.0/0.
   - `EEI6369-LAB-RDS-SG` (`sg-02ac807cec28e5ec7`) allows inbound TCP 5432 only from the source security group `EEI6369-LAB-EC2-SG` (`sg-0d5c480fd040989ec`); no CIDR sources, no public access.
+
+## CI/CD authentication to AWS
+
+- GitHub OIDC is NOT used: this free-plan "Sign up for AWS (new)" account cannot create IAM Identity Providers (they require "advanced features", which cannot be activated).
+- Instead the pipeline uses a dedicated least-privilege IAM user `github-actions-ecr-pusher` (programmatic access only, no console).
+  - Allowed: `ecr:GetAuthorizationToken` on `*`; `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` on `arn:aws:ecr:ap-southeast-2:433403754816:repository/student-api` only.
+- GitHub repository secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SONAR_TOKEN`. (`AWS_ROLE_ARN` no longer exists.) Workflow permissions: `contents: read` only (no `id-token: write`).
+- Security trade-off: OIDC would be preferred (short-lived credentials). Because it is unavailable on this account type, the access keys are stored as encrypted GitHub Secrets (masked in logs), must be rotated regularly, and the IAM user will be deleted after the assessment. Never commit AWS keys.

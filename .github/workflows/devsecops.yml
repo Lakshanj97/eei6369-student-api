@@ -11,10 +11,9 @@ on:
 
 # Least privilege for the GITHUB_TOKEN:
 # - contents: read -> only read the repository code
-# - id-token: write -> lets the job request an OIDC token to log in to AWS (no stored access keys)
+# "id-token: write" is NOT granted because OIDC is not used (see step 5a).
 permissions:
   contents: read
-  id-token: write
 
 env:
   AWS_REGION: ap-southeast-2
@@ -146,13 +145,23 @@ jobs:
           name: trivy-report
           path: trivy-report.txt
 
-      # Step 5a: SECURITY: authenticate to AWS with OIDC.
-      # GitHub issues a short-lived token; AWS lets it assume the IAM role only for
-      # this repo's main branch. No long-lived AWS access keys are stored anywhere.
-      - name: "5a. Configure AWS credentials (OIDC)"
+      # Step 5a: SECURITY: authenticate to AWS with a least-privilege IAM user.
+      # Why access keys and not OIDC: this is a free-plan "Sign up for AWS (new)"
+      # account, where IAM Identity Providers (needed for GitHub OIDC) require
+      # "advanced features" that cannot be activated. OIDC would be preferred
+      # because it gives short-lived credentials.
+      # Mitigations:
+      # - The keys belong to the dedicated IAM user "github-actions-ecr-pusher"
+      #   (programmatic access only, no console login).
+      # - That user can ONLY get an ECR login token and push images to the
+      #   "student-api" ECR repository; it cannot touch any other AWS resource.
+      # - The keys are stored as encrypted GitHub Secrets, never in the code.
+      #   GitHub masks secret values, so they are never printed in the logs.
+      - name: "5a. Configure AWS credentials (least-privilege IAM user)"
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
       # Step 5b: get a temporary Docker login for the private ECR registry.
