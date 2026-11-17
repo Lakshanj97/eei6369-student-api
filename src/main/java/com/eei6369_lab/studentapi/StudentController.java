@@ -15,7 +15,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * REST endpoints for Student CRUD under /api/students.
- * Objects are converted to/from JSON automatically.
+ * Requests are read into StudentRequest and responses are written from
+ * StudentResponse, so the JPA entity Student is never bound directly to JSON.
  */
 @RestController
 @RequestMapping("/api/students")
@@ -28,38 +29,45 @@ public class StudentController {
         this.repository = repository;
     }
 
-    // GET /api/students -> list all students (200 OK).
+    // GET /api/students -> list all students (200 OK), converted to response DTOs.
     @GetMapping
-    public List<Student> getAll() {
-        return repository.findAll();
+    public List<StudentResponse> getAll() {
+        return repository.findAll().stream()
+                .map(StudentResponse::from)
+                .toList();
     }
 
     // GET /api/students/{id} -> 200 with the student, or 404 if not found.
     @GetMapping("/{id}")
-    public ResponseEntity<Student> getById(@PathVariable Long id) {
+    public ResponseEntity<StudentResponse> getById(@PathVariable Long id) {
         return repository.findById(id)
+                .map(StudentResponse::from)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
 
     // POST /api/students -> create a student (201 Created).
-    // @Valid runs the entity's validation rules; invalid input returns 400.
+    // The body is bound to the StudentRequest DTO, not the entity (prevents mass
+    // assignment). @Valid runs the DTO's validation rules; invalid input returns 400.
     @PostMapping
-    public ResponseEntity<Student> create(@Valid @RequestBody Student student) {
-        student.setId(null); // ignore any id sent by the client; DB generates it
+    public ResponseEntity<StudentResponse> create(@Valid @RequestBody StudentRequest request) {
+        // Build a NEW entity from the allowed fields only; the database generates the id.
+        Student student = new Student(request.name(), request.email(), request.course());
         Student saved = repository.save(student);
-        return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+        return ResponseEntity.status(HttpStatus.CREATED).body(StudentResponse.from(saved));
     }
 
-    // PUT /api/students/{id} -> update an existing student, or 404 if not found.
+    // PUT /api/students/{id} -> update an existing student (200), or 404 if not found.
+    // Only name, email and course are copied, so the id can never be changed by the client.
     @PutMapping("/{id}")
-    public ResponseEntity<Student> update(@PathVariable Long id, @Valid @RequestBody Student input) {
+    public ResponseEntity<StudentResponse> update(@PathVariable Long id,
+                                                  @Valid @RequestBody StudentRequest request) {
         return repository.findById(id)
                 .map(existing -> {
-                    existing.setName(input.getName());
-                    existing.setEmail(input.getEmail());
-                    existing.setCourse(input.getCourse());
-                    return ResponseEntity.ok(repository.save(existing));
+                    existing.setName(request.name());
+                    existing.setEmail(request.email());
+                    existing.setCourse(request.course());
+                    return ResponseEntity.ok(StudentResponse.from(repository.save(existing)));
                 })
                 .orElse(ResponseEntity.notFound().build());
     }

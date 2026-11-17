@@ -1,6 +1,9 @@
 package com.eei6369_lab.studentapi;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -42,9 +45,9 @@ class StudentControllerTest {
 
     @Test
     void fullCrudFlow() throws Exception {
-        // CREATE (client-sent id 999 must be ignored)
+        // CREATE
         String body = """
-                {"id":999,"name":"Alice","email":"alice@example.com","course":"EEI6369"}
+                {"name":"Alice","email":"alice@example.com","course":"EEI6369"}
                 """;
         String response = mockMvc.perform(post("/api/students")
                         .contentType(MediaType.APPLICATION_JSON).content(body))
@@ -107,6 +110,88 @@ class StudentControllerTest {
         mockMvc.perform(post("/api/students")
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void getMissingStudentReturns404() throws Exception {
+        mockMvc.perform(get("/api/students/12345"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void invalidUpdateReturns400() throws Exception {
+        // Create a valid student first, then send an update with a blank course.
+        long id = createStudent("Carol", "carol@example.com");
+        String body = """
+                {"name":"Carol","email":"carol@example.com","course":""}
+                """;
+        mockMvc.perform(put("/api/students/" + id)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void tooLongNameReturns400() throws Exception {
+        // @Size(max = 100) on StudentRequest.name rejects a 101-character name.
+        String body = """
+                {"name":"%s","email":"long@example.com","course":"EEI6369"}
+                """.formatted("a".repeat(101));
+        mockMvc.perform(post("/api/students")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+    }
+
+    // ---- Mass assignment (CWE-915 / Sonar java:S4684) ----
+
+    @Test
+    void createIgnoresClientSuppliedId() throws Exception {
+        // The client tries to choose its own id; StudentRequest has no id field,
+        // so the value is ignored and the database generates the id.
+        String body = """
+                {"id":999,"name":"Mallory","email":"mallory@example.com","course":"EEI6369"}
+                """;
+        String response = mockMvc.perform(post("/api/students")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long id = ((Number) JsonPath.read(response, "$.id")).longValue();
+
+        assertNotEquals(999L, id);
+        assertFalse(repository.existsById(999L));
+    }
+
+    @Test
+    void updateCannotChangeId() throws Exception {
+        long id = createStudent("Dave", "dave@example.com");
+
+        // The body tries to change the id to 999; only name/email/course are copied.
+        String body = """
+                {"id":999,"name":"Dave Updated","email":"dave@example.com","course":"EEI6370"}
+                """;
+        mockMvc.perform(put("/api/students/" + id)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.name").value("Dave Updated"));
+
+        // The student still exists under its original id, and no row 999 was created.
+        mockMvc.perform(get("/api/students/" + id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.course").value("EEI6370"));
+        assertFalse(repository.existsById(999L));
+        assertEquals(1, repository.count());
+    }
+
+    // Helper: create a student through the API and return its generated id.
+    private long createStudent(String name, String email) throws Exception {
+        String body = """
+                {"name":"%s","email":"%s","course":"EEI6369"}
+                """.formatted(name, email);
+        String response = mockMvc.perform(post("/api/students")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(response, "$.id")).longValue();
     }
 
     // The /actuator/health checks live in HealthEndpointTest.
