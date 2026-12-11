@@ -23,7 +23,7 @@ RUN ./mvnw -B -q package -DskipTests
 
 # ---------- Stage 2: runtime ----------
 # Minimal official Eclipse Temurin 17 JRE on Alpine Linux (small, few packages).
-FROM eclipse-temurin:17.0.1_12-jre-alpine
+FROM eclipse-temurin:17-jre-alpine
 
 # Create an unprivileged system group and user with fixed ID 10001:
 # -S system account, -D no password, -H no home directory, -s /sbin/nologin no shell.
